@@ -33,6 +33,19 @@ param(
     [string]$CertificateAuthority
 )
 
+function Write-Log {
+    param([string]$Message, [string]$Level = "INFO")
+    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    Write-Host "[$timestamp] [$Level] $Message" -ForegroundColor $(
+        switch ($Level) {
+            "ERROR" { "Red" }
+            "WARN" { "Yellow" }
+            "SUCCESS" { "Green" }
+            default { "White" }
+        }
+    )
+}
+
 # Set error action preference
 $ErrorActionPreference = "Stop"
 
@@ -76,18 +89,7 @@ $bindings | Out-File -FilePath $BindingsFile -Encoding UTF8
 Write-Log "Bindings file generated: $BindingsFile" "SUCCESS"
 
 
-function Write-Log {
-    param([string]$Message, [string]$Level = "INFO")
-    $timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    Write-Host "[$timestamp] [$Level] $Message" -ForegroundColor $(
-        switch ($Level) {
-            "ERROR" { "Red" }
-            "WARN" { "Yellow" }
-            "SUCCESS" { "Green" }
-            default { "White" }
-        }
-    )
-}
+
 
 function Read-BindingsFile {
     param([string]$FilePath)
@@ -100,10 +102,10 @@ function Read-BindingsFile {
     
     # Read all domains from file, clean up whitespace, remove duplicates, and validate format
     $domains = Get-Content $FilePath | 
-        Where-Object { $_.Trim() -ne "" } |
-        ForEach-Object { $_.Trim() } |
-        Where-Object { $_ -match "^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*$" } |
-        Sort-Object -Unique
+    Where-Object { $_.Trim() -ne "" } |
+    ForEach-Object { $_.Trim() } |
+    Where-Object { $_ -match "^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?)*$" } |
+    Sort-Object -Unique
     
     Write-Log "Found $($domains.Count) unique valid domains"
     return $domains
@@ -132,10 +134,11 @@ function Find-WebServerTemplate {
             Write-Log "Testing template: $templateName"
             # Test the template by attempting a dry run
             Get-Certificate -Template $templateName -WhatIf -ErrorAction Stop 2>$null | Out-Null
-            Write-Log "✓ Found working template: $templateName" "SUCCESS"
+            Write-Log "Found working template: $templateName" "SUCCESS"
             return $templateName
-        } catch {
-            Write-Log "✗ Template '$templateName' not available"
+        }
+        catch {
+            Write-Log "Template '$templateName' not available" "WARN"
         }
     }
     
@@ -160,7 +163,8 @@ function Find-WebServerTemplate {
                 Write-Log "Please run the script with -TemplateName parameter using one of the above" "WARN"
             }
         }
-    } catch {
+    }
+    catch {
         Write-Log "Could not discover templates automatically" "WARN"
     }
     
@@ -199,16 +203,16 @@ function Request-Certificate {
     
     # Create certificate request parameters for SINGLE multi-domain certificate
     $certParams = @{
-        Subject = "CN=$commonName"              # Primary name (first domain)
-        DnsName = $DnsNames                     # ALL domains as SANs - this is the key!
+        Subject           = "CN=$commonName"              # Primary name (first domain)
+        DnsName           = $DnsNames                     # ALL domains as SANs - this is the key!
         CertStoreLocation = "Cert:\LocalMachine\My"
-        FriendlyName = $FriendlyName
-        KeyLength = 2048
-        KeyAlgorithm = "RSA"
-        HashAlgorithm = "SHA256"
-        KeyUsage = @("DigitalSignature", "KeyEncipherment")
-        KeyExportPolicy = "Exportable"
-        Provider = "Microsoft RSA SChannel Cryptographic Provider"
+        FriendlyName      = $FriendlyName
+        KeyLength         = 2048
+        KeyAlgorithm      = "RSA"
+        HashAlgorithm     = "SHA256"
+        KeyUsage          = @("DigitalSignature", "KeyEncipherment")
+        KeyExportPolicy   = "Exportable"
+        Provider          = "Microsoft RSA SChannel Cryptographic Provider"
     }
     
     try {
@@ -219,7 +223,8 @@ function Request-Certificate {
             Write-Log "Using specified CA: $CA"
             # Request single certificate with all domains as SANs
             $cert = Get-Certificate -Template $Template -CertStoreLocation "Cert:\LocalMachine\My" -SubjectName "CN=$commonName" -DnsName $DnsNames -Url ldap:
-        } else {
+        }
+        else {
             Write-Log "Using auto-discovery for CA"
             # Request single certificate with all domains as SANs
             $cert = Get-Certificate -Template $Template -CertStoreLocation "Cert:\LocalMachine\My" -SubjectName "CN=$commonName" -DnsName $DnsNames -Url ldap:
@@ -233,15 +238,15 @@ function Request-Certificate {
             $cert.Certificate.FriendlyName = $FriendlyName
             
             Write-Log "Certificate details:" "SUCCESS"
-            Write-Log "  Subject: $($cert.Certificate.Subject)" "SUCCESS"
-            Write-Log "  Issuer: $($cert.Certificate.Issuer)" "SUCCESS"
-            Write-Log "  Valid From: $($cert.Certificate.NotBefore)" "SUCCESS"
-            Write-Log "  Valid To: $($cert.Certificate.NotAfter)" "SUCCESS"
-            Write-Log "  Total SAN entries: $($cert.Certificate.DnsNameList.Count)" "SUCCESS"
-            Write-Log "  This ONE certificate covers ALL your domains!" "SUCCESS"
-            
+            Write-Log "Subject: $($cert.Certificate.Subject)" "SUCCESS"
+            Write-Log "Issuer: $($cert.Certificate.Issuer)" "SUCCESS"
+            Write-Log "Valid From: $($cert.Certificate.NotBefore)" "SUCCESS"
+            Write-Log "Valid To: $($cert.Certificate.NotAfter)" "SUCCESS"
+            Write-Log "Total SAN entries: $($cert.Certificate.DnsNameList.Count)" "SUCCESS"
+            Write-Log "This ONE certificate covers ALL your domains!" "SUCCESS"
             return $cert.Certificate
-        } else {
+        }
+        else {
             throw "Certificate request failed with status: $($cert.Status). Details: $($cert.StatusMessage)"
         }
     }
@@ -265,7 +270,8 @@ function Validate-Certificate {
     if ($missingDns.Count -eq 0) {
         Write-Log "VALIDATION SUCCESS: Certificate contains ALL expected domains!" "SUCCESS"
         return $true
-    } else {
+    }
+    else {
         Write-Log "VALIDATION FAILED: Certificate missing domains: $($missingDns -join ', ')" "ERROR"
         return $false
     }
@@ -304,14 +310,14 @@ function Find-IISBindings {
                     # Check if this hostname matches any of our domains
                     if ($hostname -in $DomainNames) {
                         $bindingToUpdate = [PSCustomObject]@{
-                            SiteName = $site.Name
-                            Hostname = $hostname
+                            SiteName           = $site.Name
+                            Hostname           = $hostname
                             BindingInformation = $bindingInfo
-                            CurrentThumbprint = $null  # Will be determined during update
-                            Protocol = $binding.protocol
+                            CurrentThumbprint  = $null  # Will be determined during update
+                            Protocol           = $binding.protocol
                         }
                         $bindingsToUpdate += $bindingToUpdate
-                        Write-Log "✓ Found matching binding: $($site.Name) -> $hostname" "SUCCESS"
+                        Write-Log "Found matching binding: $($site.Name) -> $hostname" "SUCCESS"
                     }
                 }
             }
@@ -320,7 +326,8 @@ function Find-IISBindings {
         Write-Log "Found $($bindingsToUpdate.Count) HTTPS bindings to update"
         return $bindingsToUpdate
         
-    } catch {
+    }
+    catch {
         Write-Log "Error discovering IIS bindings: $($_.Exception.Message)" "ERROR"
         throw
     }
@@ -379,31 +386,37 @@ function Update-IISCertificateBindings {
                             $netshResult = & cmd /c $netshCmd 2>&1
                             
                             if ($LASTEXITCODE -eq 0) {
-                                Write-Log "✓ Successfully updated certificate for $($binding.SiteName) -> $($binding.Hostname)" "SUCCESS"
+                                Write-Log "Successfully updated certificate for $($binding.SiteName) -> $($binding.Hostname)" "SUCCESS"
                                 $successCount++
-                            } else {
-                                Write-Log "✗ netsh failed for $($binding.SiteName) -> $($binding.Hostname): $netshResult" "ERROR"
+                            }
+                            else {
+                                Write-Log "netsh failed for $($binding.SiteName) -> $($binding.Hostname): $netshResult" "ERROR"
                                 $failureCount++
                             }
-                        } else {
-                            Write-Log "✗ Could not recreate binding for $($binding.SiteName) -> $($binding.Hostname)" "ERROR"
+                        }
+                        else {
+                            Write-Log "Could not recreate binding for $($binding.SiteName) -> $($binding.Hostname)" "ERROR"
                             $failureCount++
                         }
-                    } else {
-                        Write-Log "✗ Could not find existing binding for $($binding.SiteName) -> $($binding.Hostname)" "ERROR"
+                    }
+                    else {
+                        Write-Log "Could not find existing binding for $($binding.SiteName) -> $($binding.Hostname)" "ERROR"
                         $failureCount++
                     }
-                } else {
-                    Write-Log "✗ Could not parse binding information for $($binding.SiteName) -> $($binding.Hostname)" "ERROR"
+                }
+                else {
+                    Write-Log "Could not parse binding information for $($binding.SiteName) -> $($binding.Hostname)" "ERROR"
                     $failureCount++
                 }
-            } catch {
-                Write-Log "✗ Failed to update binding: $($_.Exception.Message)" "ERROR"
+            }
+            catch {
+                Write-Log "Failed to update binding: $($_.Exception.Message)" "ERROR"
                 $failureCount++
             }
             
-        } catch {
-            Write-Log "✗ Failed to update binding $($binding.SiteName) -> $($binding.Hostname): $($_.Exception.Message)" "ERROR"
+        }
+        catch {
+            Write-Log "Failed to update binding $($binding.SiteName) -> $($binding.Hostname): $($_.Exception.Message)" "ERROR"
             $failureCount++
         }
     }
@@ -411,8 +424,8 @@ function Update-IISCertificateBindings {
     Write-Log "Certificate binding update completed: $successCount success, $failureCount failures" $(if ($failureCount -eq 0) { "SUCCESS" } else { "WARN" })
     
     return @{
-        SuccessCount = $successCount
-        FailureCount = $failureCount
+        SuccessCount  = $successCount
+        FailureCount  = $failureCount
         TotalBindings = $BindingsToUpdate.Count
     }
 }
@@ -439,14 +452,16 @@ function Validate-IISBindings {
             }
             
             if ($thumbprintMatch) {
-                Write-Log "✓ Binding validation success: $($binding.SiteName) -> $($binding.Hostname)" "SUCCESS"
+                Write-Log "Binding validation success: $($binding.SiteName) -> $($binding.Hostname)" "SUCCESS"
                 $validationResults += $true
-            } else {
-                Write-Log "✗ Binding validation failed: $($binding.SiteName) -> $($binding.Hostname)" "ERROR"
+            }
+            else {
+                Write-Log "Binding validation failed: $($binding.SiteName) -> $($binding.Hostname)" "ERROR"
                 $validationResults += $false
             }
-        } catch {
-            Write-Log "✗ Binding validation error: $($binding.SiteName) -> $($binding.Hostname): $($_.Exception.Message)" "ERROR"
+        }
+        catch {
+            Write-Log "Binding validation error: $($binding.SiteName) -> $($binding.Hostname): $($_.Exception.Message)" "ERROR"
             $validationResults += $false
         }
     }
@@ -504,12 +519,14 @@ function Generate-Report {
                 }
                 
                 if ($httpsBinding -and $httpsBinding.CertificateHash -eq $NewCertificateThumbprint) {
-                    $status = " ✓ SUCCESS"
-                } else {
-                    $status = " ✗ FAILED"
+                    $status = " - SUCCESS"
                 }
-            } catch {
-                $status = " ✗ ERROR"
+                else {
+                    $status = " - FAILED"
+                }
+            }
+            catch {
+                $status = " - ERROR"
             }
             
             $reportContent += "  - $($binding.Hostname): $oldCert is updated to $NewCertificateThumbprint$status"
@@ -524,7 +541,8 @@ function Generate-Report {
     
     if ($UpdateResults.FailureCount -eq 0) {
         $reportContent += "Status: ALL BINDINGS SUCCESSFULLY UPDATED"
-    } else {
+    }
+    else {
         $reportContent += "Status: PARTIAL SUCCESS - Some bindings failed to update"
         $reportContent += "Please manually check and update the failed bindings if needed"
     }
@@ -536,7 +554,8 @@ function Generate-Report {
         $reportContent | Out-File -FilePath $reportPath -Encoding UTF8
         Write-Log "Report saved to: $reportPath" "SUCCESS"
         return $reportPath
-    } catch {
+    }
+    catch {
         Write-Log "Failed to save report: $($_.Exception.Message)" "ERROR"
         return $null
     }
@@ -568,7 +587,8 @@ try {
     # Auto-discover template name if not provided
     if ([string]::IsNullOrEmpty($TemplateName)) {
         $TemplateName = Find-WebServerTemplate
-    } else {
+    }
+    else {
         Write-Log "Using specified template: $TemplateName"
     }
     
@@ -593,8 +613,8 @@ try {
         # Initialize variables outside try block for proper scope
         $bindingsToUpdate = @()
         $updateResults = [hashtable]@{ 
-            SuccessCount = 0
-            FailureCount = 0
+            SuccessCount  = 0
+            FailureCount  = 0
             TotalBindings = 0
         }
         
@@ -611,7 +631,8 @@ try {
             if ($bindingsToUpdate.Count -eq 0) {
                 Write-Log "No matching IIS HTTPS bindings found for the domains in the certificate" "WARN"
                 Write-Log "The certificate is installed and ready for manual assignment to IIS bindings" "INFO"
-            } else {
+            }
+            else {
                 # Update the certificate bindings
                 $updateResults = Update-IISCertificateBindings -BindingsToUpdate $bindingsToUpdate -NewCertificateThumbprint $certificate.Thumbprint
                 
@@ -620,7 +641,8 @@ try {
                 
                 if ($bindingValidation -and $updateResults.FailureCount -eq 0) {
                     Write-Log "SUCCESS: Certificate successfully assigned to all $($updateResults.SuccessCount) IIS bindings!" "SUCCESS"
-                } else {
+                }
+                else {
                     Write-Log "PARTIAL SUCCESS: Certificate assigned to $($updateResults.SuccessCount)/$($updateResults.TotalBindings) IIS bindings" "WARN"
                     if ($updateResults.FailureCount -gt 0) {
                         Write-Log "Please check the failed bindings and assign the certificate manually if needed" "WARN"
@@ -630,14 +652,15 @@ try {
                 # Report will be generated after try/catch block
             }
             
-        } catch {
+        }
+        catch {
             Write-Log "IIS binding update failed: $($_.Exception.Message)" "ERROR"
             Write-Log "Certificate is installed but you'll need to manually assign it to IIS bindings" "WARN"
             
             # Update the results to reflect failure
             $updateResults = [hashtable]@{
-                SuccessCount = 0
-                FailureCount = $bindingsToUpdate.Count
+                SuccessCount  = 0
+                FailureCount  = $bindingsToUpdate.Count
                 TotalBindings = $bindingsToUpdate.Count
             }
         }
@@ -649,8 +672,8 @@ try {
                 if ($updateResults -isnot [hashtable]) {
                     Write-Log "Converting updateResults to hashtable for report generation" "WARN"
                     $updateResults = [hashtable]@{
-                        SuccessCount = if ($updateResults.SuccessCount) { $updateResults.SuccessCount } else { 0 }
-                        FailureCount = if ($updateResults.FailureCount) { $updateResults.FailureCount } else { $bindingsToUpdate.Count }
+                        SuccessCount  = if ($updateResults.SuccessCount) { $updateResults.SuccessCount } else { 0 }
+                        FailureCount  = if ($updateResults.FailureCount) { $updateResults.FailureCount } else { $bindingsToUpdate.Count }
                         TotalBindings = $bindingsToUpdate.Count
                     }
                 }
@@ -659,13 +682,15 @@ try {
                 if ($reportPath) {
                     Write-Log "Certificate update report available at: $reportPath" "SUCCESS"
                 }
-            } catch {
+            }
+            catch {
                 Write-Log "Failed to generate report: $($_.Exception.Message)" "ERROR"
                 Write-Log "UpdateResults type: $($updateResults.GetType().FullName)" "ERROR"
             }
         }
         
-    } else {
+    }
+    else {
         Write-Log "Certificate request completed but validation failed" "WARN"
     }
 }
@@ -676,3 +701,5 @@ catch {
 }
 
 Write-Log "Script execution completed" "SUCCESS"
+
+
